@@ -67,6 +67,13 @@ function Copy-Icons {
         Copy-Item -Path $from -Destination $t -Force
         Notice "图标已替换: $t"
     }
+    # Windows 版 exe 的图标来自 Flutter runner 资源，不是 res/icon.ico
+    $runnerIco = 'flutter/windows/runner/resources/app_icon.ico'
+    $srcIco = Join-Path $src 'icon.ico'
+    if ((Test-Path $srcIco) -and (Test-Path $runnerIco)) {
+        if ($DryRun) { Notice "DRY  icon.ico -> $runnerIco" }
+        else { Copy-Item -Path $srcIco -Destination $runnerIco -Force; Notice "图标已替换: $runnerIco" }
+    } else { Warn "跳过 runner 图标（缺少 $srcIco 或 $runnerIco）" }
 }
 
 function Write-CustomTxt {
