@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,9 +80,55 @@ class _PortForwardPageState extends State<PortForwardPage>
         isRdp: widget.isRDP);
     Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
     debugPrint("Port forward page init success with id ${widget.id}");
+    _autoTunnelFromArgs();
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.tabController.onSelected?.call(widget.id);
+    });
+  }
+
+  // ===== 定制：从 exe 命令行自动建立隧道 =====
+  // 用法：TiangonixRemoteManagerV2.exe --port-forward <id> <localPort> <remoteHost> <remotePort>
+  bool _autoTunnelDone = false;
+  int _autoTunnelTries = 0;
+
+  void _autoTunnelFromArgs() {
+    if (widget.isRDP) return;
+    final args = Platform.executableArguments;
+    final idx = args.indexOf('--port-forward');
+    if (idx < 0 || idx + 4 >= args.length) return;
+    final argPeerId = args[idx + 1].replaceAll(' ', '');
+    final localPort = int.tryParse(args[idx + 2].trim());
+    final remoteHost =
+        args[idx + 3].trim().isEmpty ? 'localhost' : args[idx + 3].trim();
+    final remotePort = int.tryParse(args[idx + 4].trim());
+    if (localPort == null || remotePort == null) return;
+    if (argPeerId != widget.id.replaceAll(' ', '')) return;
+    debugPrint('[auto-tunnel] waiting for session: $localPort -> $remoteHost:$remotePort');
+    Timer.periodic(const Duration(milliseconds: 500), (timer) async {
+      if (_autoTunnelDone || _autoTunnelTries++ > 120) {
+        timer.cancel();
+        return;
+      }
+      dynamic sid;
+      try {
+        sid = _ffi.sessionId;
+      } catch (_) {
+        return; // 会话尚未建立
+      }
+      timer.cancel();
+      _autoTunnelDone = true;
+      try {
+        await bind.sessionAddPortForward(
+            sessionId: sid,
+            localPort: localPort,
+            remoteHost: remoteHost,
+            remotePort: remotePort);
+        refreshTunnelConfig();
+        debugPrint('[auto-tunnel] added $localPort -> $remoteHost:$remotePort');
+      } catch (e) {
+        debugPrint('[auto-tunnel] failed: $e');
+      }
     });
   }
 
