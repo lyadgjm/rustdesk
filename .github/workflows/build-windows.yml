@@ -71,8 +71,21 @@ jobs:
       - name: Install LLVM
         shell: pwsh
         run: |
-          choco install llvm --version=15.0.6 --allow-downgrade --no-progress -y
-          'C:\Program Files\LLVM\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          $installed = $false
+          foreach ($v in @('15.0.7', '15.0.6', '14.0.6')) {
+            Write-Host "尝试 choco install llvm --version=$v"
+            choco install llvm --version=$v --allow-downgrade --no-progress -y
+            if ($LASTEXITCODE -eq 0) { $installed = $true; break }
+          }
+          if (-not $installed) {
+            Write-Host '指定版本均失败，改用最新版'
+            choco install llvm --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw 'LLVM 安装失败' }
+          }
+          $llvmBin = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path $llvmBin)) { throw "LLVM 目录不存在: $llvmBin" }
+          $llvmBin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          Get-ChildItem $llvmBin -Filter 'libclang.dll' | Select-Object Name, Length | Format-Table
 
       - name: Export cache tokens for vcpkg
         uses: actions/github-script@v7
