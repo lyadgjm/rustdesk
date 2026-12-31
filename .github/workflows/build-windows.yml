@@ -111,9 +111,11 @@ jobs:
             Write-Host 'vcpkg: 未拿到 cache token，本次不使用二进制缓存'
           }
           if (Test-Path 'vcpkg.json') {
-            # 必须装进 $VCPKG_ROOT/installed，cc-rs 才会在该目录 include 下找 ffmpeg 等头文件
+            # 必须装进 $VCPKG_ROOT/installed，cc-rs 才会在该目录 include 下找 ffmpeg 等头文件。
+            # 仓库根 vcpkg.json 里 ffmpeg 的目标条目带 "static" 平台表达式，在本 runner 上不成立，
+            # 导致只装了 x64-windows(host) 版 ffmpeg。这里用 ci/vcpkg-static 的清单显式要求静态目标。
             $installRoot = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed'
-            & $vcpkg install --triplet x64-windows-static --x-manifest-root=. --x-install-root=$installRoot
+            & $vcpkg install --triplet x64-windows-static --x-manifest-root=./ci/vcpkg-static --x-install-root=$installRoot --overlay-ports=./res/vcpkg --overlay-triplets=./res/vcpkg-triplets
             if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed: $LASTEXITCODE" }
             $av = Join-Path $installRoot 'x64-windows-static/include/libavcodec/avcodec.h'
             if (-not (Test-Path $av)) { throw "ffmpeg 头文件缺失: $av" }
