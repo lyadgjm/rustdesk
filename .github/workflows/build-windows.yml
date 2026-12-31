@@ -1,0 +1,142 @@
+name: build-windows
+
+# PC 端定制客户端：Windows x64 构建（GitHub Actions）
+# 用法：fork rustdesk/rustdesk -> 把本目录内容放到仓库根 -> Actions 里手动触发
+# 首次建议保持 customize=false，先确认能编译出可运行的 exe。
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: '上游 tag / 分支（留空=当前 checkout 的分支，建议填 v1.5.5 等固定 tag）'
+        required: false
+        default: ''
+      flutter_version:
+        description: 'Flutter 版本（必须与仓库 pubspec 要求一致）'
+        required: false
+        default: '3.24.5'
+      rust_version:
+        description: 'Rust toolchain 版本'
+        required: false
+        default: '1.81.0'
+      build_args:
+        description: 'build.py 参数'
+        required: false
+        default: '--portable --hwcodec --flutter --vram'
+      customize:
+        description: '构建前执行 patches/customize.ps1（品牌/图标/custom.txt）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VCPKG_DEFAULT_TRIPLET: 'x64-windows-static'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Switch to upstream ref
+        if: ${{ inputs.upstream_ref != '' }}
+        shell: pwsh
+        run: |
+          git fetch --tags --force origin
+          git checkout ${{ inputs.upstream_ref }}
+          git submodule update --init --recursive
+          git log -1 --oneline
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.rust_version }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter_version }}
+          channel: stable
+          cache: true
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          choco install llvm --version=15.0.6 --allow-downgrade --no-progress -y
+          'C:\Program Files\LLVM\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Export cache tokens for vcpkg
+        uses: actions/github-script@v7
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: vcpkg install (manifest)
+        shell: pwsh
+        env:
+          ACTIONS_CACHE_URL: ${{ env.ACTIONS_CACHE_URL }}
+          ACTIONS_RUNTIME_TOKEN: ${{ env.ACTIONS_RUNTIME_TOKEN }}
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          if (-not (Test-Path $vcpkg)) { throw 'runner 未自带 vcpkg，请改用 lukka/run-vcpkg' }
+          # 有 GHA cache 时启用二进制缓存，否则退化为本地编译
+          if ($env:ACTIONS_CACHE_URL -and $env:ACTIONS_RUNTIME_TOKEN) {
+            $env:VCPKG_BINARY_SOURCES = 'clear;x-gha,readwrite'
+            Write-Host 'vcpkg: 使用 GitHub Actions 二进制缓存'
+          } else {
+            $env:VCPKG_BINARY_SOURCES = 'clear'
+            Write-Host 'vcpkg: 未拿到 cache token，本次不使用二进制缓存'
+          }
+          if (Test-Path 'vcpkg.json') {
+            & $vcpkg install --triplet x64-windows-static --x-manifest-root=. --x-install-root=vcpkg_installed
+            if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed: $LASTEXITCODE" }
+          } else {
+            Write-Host '未发现 vcpkg.json，跳过（老版本请手动安装依赖）'
+          }
+          "VCPKG_ROOT=$($env:VCPKG_INSTALLATION_ROOT)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Flutter pub get
+        shell: pwsh
+        run: |
+          Push-Location flutter
+          flutter pub get
+          Pop-Location
+
+      - name: Apply customizations
+        if: ${{ inputs.customize }}
+        shell: pwsh
+        env:
+          CUSTOM_TXT: ${{ secrets.CUSTOM_TXT }}
+        run: ./patches/customize.ps1 -ResCustomDir ./res-custom
+
+      - name: Build (flutter + rust)
+        shell: pwsh
+        run: |
+          $py = if (Test-Path 'build.py') { 'build.py' } elseif (Test-Path 'flutter/build.py') { 'flutter/build.py' } else { throw 'build.py not found' }
+          python $py ${{ inputs.build_args }}
+          if ($LASTEXITCODE -ne 0) { throw "build.py failed: $LASTEXITCODE" }
+
+      - name: Stage custom files into portable build
+        if: ${{ inputs.customize }}
+        shell: pwsh
+        env:
+          CUSTOM_TXT: ${{ secrets.CUSTOM_TXT }}
+        run: ./patches/customize.ps1 -ResCustomDir ./res-custom -StageOnly
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-windows-x64
+          if-no-files-found: error
+          path: |
+            flutter/build/windows/x64/runner/Release/**
