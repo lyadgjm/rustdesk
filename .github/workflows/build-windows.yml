@@ -111,8 +111,13 @@ jobs:
             Write-Host 'vcpkg: 未拿到 cache token，本次不使用二进制缓存'
           }
           if (Test-Path 'vcpkg.json') {
-            & $vcpkg install --triplet x64-windows-static --x-manifest-root=. --x-install-root=vcpkg_installed
+            # 必须装进 $VCPKG_ROOT/installed，cc-rs 才会在该目录 include 下找 ffmpeg 等头文件
+            $installRoot = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed'
+            & $vcpkg install --triplet x64-windows-static --x-manifest-root=. --x-install-root=$installRoot
             if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed: $LASTEXITCODE" }
+            $av = Join-Path $installRoot 'x64-windows-static/include/libavcodec/avcodec.h'
+            if (-not (Test-Path $av)) { throw "ffmpeg 头文件缺失: $av" }
+            Write-Host "ffmpeg headers OK: $av"
           } else {
             Write-Host '未发现 vcpkg.json，跳过（老版本请手动安装依赖）'
           }
