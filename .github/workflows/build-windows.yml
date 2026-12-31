@@ -37,7 +37,7 @@ env:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022   # 固定 VS2022(MSVC 14.3x)；windows-latest 已是 VS2026，hwcodec 的 MediaSDK 头文件编译失败
     timeout-minutes: 360
     steps:
       - name: Checkout
