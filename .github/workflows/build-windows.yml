@@ -36,7 +36,15 @@ env:
   VCPKG_DEFAULT_TRIPLET: 'x64-windows-static'
 
 jobs:
+  # 上游要求先由 bridge.yml 生成 flutter_rust_bridge 代码（src/bridge_generated*.rs 等），
+  # 否则 rust 编译会报 "file not found for module bridge_generated"。
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
   windows:
+    needs: [generate-bridge]
     runs-on: windows-2022   # 固定 VS2022(MSVC 14.3x)；windows-latest 已是 VS2026，hwcodec 的 MediaSDK 头文件编译失败
     timeout-minutes: 360
     steps:
@@ -45,6 +53,12 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-artifact
+          path: .
 
       - name: Switch to upstream ref
         if: ${{ inputs.upstream_ref != '' }}
