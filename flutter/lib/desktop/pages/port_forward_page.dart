@@ -98,8 +98,7 @@ class _PortForwardPageState extends State<PortForwardPage>
       final f = File(
           '${Directory.systemTemp.path}${Platform.pathSeparator}tiangonix_pf.log');
       f.writeAsStringSync(
-          '[${DateTime.now().toIso8601String()}] $msg
-',
+          '[${DateTime.now().toIso8601String()}] $msg\n',
           mode: FileMode.append,
           flush: true);
     } catch (_) {}
