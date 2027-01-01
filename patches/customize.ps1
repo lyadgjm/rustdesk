@@ -76,6 +76,33 @@ function Copy-Icons {
     } else { Warn "跳过 runner 图标（缺少 $srcIco 或 $runnerIco）" }
 }
 
+function Get-AppNameFromCustomTxt([string]$Path) {
+    if (-not (Test-Path $Path)) { return $null }
+    try {
+        $b64 = ([IO.File]::ReadAllText($Path)).Trim()
+        # 用 Latin1 解码，避免签名段里的二进制字节把 UTF8 解码打断
+        $raw = [Text.Encoding]::GetEncoding(28591).GetString([Convert]::FromBase64String($b64))
+    } catch { return $null }
+    $m = [regex]::Match($raw, '"app-name"\s*:\s*"([^"]*)"')
+    if ($m.Success -and $m.Groups[1].Value) { return $m.Groups[1].Value }
+    return $null
+}
+
+# 安装器按 custom.txt 的 app-name 拼装目标 exe 路径（src/platform/windows.rs: get_default_install_info），
+# 而编译产物固定叫 rustdesk.exe => 安装后启动会报 "Windows cannot find ...\<app-name>.exe"。
+# 上游只在 update 流程里做 rename（rename_exe_cmd），首次安装不会做，所以这里在产物目录内直接改名。
+function Rename-ProductExe([string]$Dir) {
+    $appName = Get-AppNameFromCustomTxt (Join-Path $Dir 'custom.txt')
+    if (-not $appName) { Warn 'custom.txt 中未取到 app-name，跳过 exe 改名（安装阶段会找不到目标 exe）'; return }
+    $target = Join-Path $Dir "$appName.exe"
+    if (Test-Path $target) { Notice "产物 exe 已是 $appName.exe（跳过改名）"; return }
+    $src = Join-Path $Dir 'rustdesk.exe'
+    if (-not (Test-Path $src)) { Warn "未找到 $src，跳过改名"; return }
+    if ($DryRun) { Notice "DRY  rename rustdesk.exe -> $appName.exe"; return }
+    Move-Item -Path $src -Destination $target -Force
+    Notice "产物 exe 已改名: $appName.exe"
+}
+
 function Write-CustomTxt {
     param([string]$TargetDir)
     if (-not $env:CUSTOM_TXT) { Warn '未提供 CUSTOM_TXT（Secrets），跳过 custom.txt'; return }
@@ -91,6 +118,7 @@ if ($Report) { Show-Report; return }
 if ($StageOnly) {
     if (-not (Test-Path $buildOut)) { throw "产物目录不存在: $buildOut" }
     Write-CustomTxt -TargetDir $buildOut
+    Rename-ProductExe -Dir $buildOut
     $stage = Join-Path $ResCustomDir 'stage'
     if (Test-Path $stage) { Copy-Item -Path (Join-Path $stage '*') -Destination $buildOut -Recurse -Force; Notice 'stage/* 已拷贝到产物目录' }
     Notice '收尾完成'
