@@ -43,6 +43,8 @@ Future<void> main(List<String> args) async {
 
   debugPrint("launch with ${args.length} args");
   kBootArgs = List.from(args);
+  // 定制：主进程把隧道参数落盘，供 Port Forward 子进程读取
+  _stageAutoTunnelArgs(args);
 
   if (!isDesktop) {
     runMobileApp();
@@ -598,4 +600,22 @@ Widget keyListenerBuilder(BuildContext context, Widget? child) {
       }
     },
   );
+}
+
+// ===== 定制：把 --port-forward 参数落盘，供 Port Forward 子进程读取 =====
+// 用法：<exe> --port-forward <id> <localPort> <remoteHost> <remotePort>
+void _stageAutoTunnelArgs(List<String> args) {
+  try {
+    final idx = args.indexOf('--port-forward');
+    if (idx < 0 || idx + 4 >= args.length) return;
+    final f = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}tiangonix_pf.json');
+    f.writeAsStringSync(jsonEncode({
+      'id': args[idx + 1].replaceAll(' ', ''),
+      'localPort': int.tryParse(args[idx + 2].trim()),
+      'remoteHost':
+          args[idx + 3].trim().isEmpty ? 'localhost' : args[idx + 3].trim(),
+      'remotePort': int.tryParse(args[idx + 4].trim()),
+    }));
+  } catch (_) {}
 }

@@ -92,18 +92,58 @@ class _PortForwardPageState extends State<PortForwardPage>
   bool _autoTunnelDone = false;
   int _autoTunnelTries = 0;
 
+  // 定制：写入诊断日志（release 版 debugPrint 不可见）
+  void _pfLog(String msg) {
+    try {
+      final f = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}tiangonix_pf.log');
+      f.writeAsStringSync(
+          '[${DateTime.now().toIso8601String()}] $msg
+',
+          mode: FileMode.append,
+          flush: true);
+    } catch (_) {}
+  }
+
   void _autoTunnelFromArgs() {
     if (widget.isRDP) return;
-    final args = Platform.executableArguments;
-    final idx = args.indexOf('--port-forward');
-    if (idx < 0 || idx + 4 >= args.length) return;
-    final argPeerId = args[idx + 1].replaceAll(' ', '');
-    final localPort = int.tryParse(args[idx + 2].trim());
-    final remoteHost =
-        args[idx + 3].trim().isEmpty ? 'localhost' : args[idx + 3].trim();
-    final remotePort = int.tryParse(args[idx + 4].trim());
+    Map<String, dynamic>? cfg;
+    // 1) 优先读主进程写下的参数文件（Port Forward 是独立子进程，拿不到原始 CLI 参数）
+    try {
+      final f = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}tiangonix_pf.json');
+      if (f.existsSync()) {
+        cfg = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      }
+    } catch (e) {
+      _pfLog('read args file failed: $e');
+    }
+    // 2) 回退：直接解析命令行（主窗口场景）
+    if (cfg == null) {
+      final args = Platform.executableArguments;
+      final idx = args.indexOf('--port-forward');
+      if (idx >= 0 && idx + 4 < args.length) {
+        cfg = {
+          'id': args[idx + 1],
+          'localPort': args[idx + 2],
+          'remoteHost': args[idx + 3],
+          'remotePort': args[idx + 4],
+        };
+      }
+    }
+    if (cfg == null) {
+      _pfLog('no auto-tunnel args');
+      return;
+    }
+    final argPeerId = '${cfg['id']}'.replaceAll(' ', '');
+    final localPort = int.tryParse('${cfg['localPort']}'.trim());
+    final remoteHost = '${cfg['remoteHost'] ?? ''}'.trim().isEmpty
+        ? 'localhost'
+        : '${cfg['remoteHost']}'.trim();
+    final remotePort = int.tryParse('${cfg['remotePort']}'.trim());
     if (localPort == null || remotePort == null) return;
     if (argPeerId != widget.id.replaceAll(' ', '')) return;
+    _pfLog('waiting for session: $localPort -> $remoteHost:$remotePort');
     debugPrint('[auto-tunnel] waiting for session: $localPort -> $remoteHost:$remotePort');
     Timer.periodic(const Duration(milliseconds: 500), (timer) async {
       if (_autoTunnelDone || _autoTunnelTries++ > 120) {
@@ -125,8 +165,10 @@ class _PortForwardPageState extends State<PortForwardPage>
             remoteHost: remoteHost,
             remotePort: remotePort);
         refreshTunnelConfig();
+        _pfLog('added $localPort -> $remoteHost:$remotePort');
         debugPrint('[auto-tunnel] added $localPort -> $remoteHost:$remotePort');
       } catch (e) {
+        _pfLog('failed: $e');
         debugPrint('[auto-tunnel] failed: $e');
       }
     });
